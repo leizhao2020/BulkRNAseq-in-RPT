@@ -1,0 +1,242 @@
+---
+title: "Gene set analysis, GO universal"
+author: "Lei"
+date: "2025-01-06"
+output: html_document
+---
+
+
+```{r}
+BiocManager::install('clusterProfiler')
+BiocManager::install(c('AnnotationDbi', 'org.Mm.eg.db'))
+
+```
+
+```{r}
+library(clusterProfiler)
+library(ggplot2)
+```
+
+```{r}
+x = read.csv("data\\TRTvsEBRT.csv", header = TRUE)
+y = read.csv("data\\temp.csv", header = FALSE)
+
+polylist = as.list(y)
+
+
+df = x[x$Gene %in% y$V1,]
+
+write.csv(df, "TRT EBRT unique.csv")
+```
+
+
+
+
+```{r}
+de_genes = read.csv("data\\EBRTvsPBS.csv", header = TRUE)
+
+# gene_sets = read.gmt("GOBP_NEUROGENESIS.v2024.1.Mm.gmt")
+```
+
+
+
+
+```{r}
+library("AnnotationDbi")
+library("org.Mm.eg.db")
+```
+
+```{r}
+gene_list = de_genes$logFC
+names(gene_list) = de_genes$Gene
+gene_list = na.omit(gene_list)
+gene_list = sort(gene_list, decreasing = TRUE)
+```
+
+
+
+
+
+```{r}
+gse <- gseGO(geneList= gene_list, 
+             ont ="ALL", 
+             keyType = "SYMBOL", 
+             nPerm = 10000, 
+             minGSSize = 5, 
+             maxGSSize = 800, 
+             pvalueCutoff = 0.05, 
+             verbose = TRUE, 
+             OrgDb = org.Mm.eg.db, 
+             pAdjustMethod = "none")
+
+head(gse, 60)
+```
+```{r}
+#knitr::opts_chunk$set(fig.width=20, fig.height=10) 
+```
+
+```{r}
+out = data.frame(gse)
+out = apply(out,2,as.character)
+write.csv(out, "result_TRTvsEBRT.csv")
+```
+
+```{r}
+dotplot(gse, x = "setSize", showCategory = 10, font.size = 10, label_format = 500) + facet_grid(ONTOLOGY ~.)
+```
+
+
+```{r}
+dotplot(gse, showCategory=10, split=".sign", font.size = 10) + facet_grid(.~.sign)
+```
+
+```{r}
+cnetplot(gse, categorySize="pvalue", foldChange=gene_list, showCategory = 3)
+```
+
+```{r}
+ridgeplot(gse, label_format = 50) + labs(x = "enrichment distribution")
+```
+
+
+```{r}
+gse1 <- gseGO(geneList= gene_list, 
+             ont ="ALL", 
+             keyType = "SYMBOL", 
+             nPerm = 10000, 
+             minGSSize = 5, 
+             maxGSSize = 800, 
+             pvalueCutoff = 0.05, 
+             verbose = TRUE, 
+             OrgDb = org.Mm.eg.db, 
+             pAdjustMethod = "none")
+head(gse1)
+```
+
+```{r}
+temp = data.frame(gse1)
+temp1 = temp[order(temp$setSize, decreasing = TRUE),]
+resup = head(temp1[(temp1$enrichmentScore > 0),],10)
+resdown = head(temp1[(temp1$enrichmentScore<0),], 10)
+resall = rbind(resup,resdown)
+
+# ggplot(resall, aes(reorder(Description, setSize), enrichmentScore)) +
+#   geom_col(aes(fill=pvalue<0.05)) +
+#   coord_flip() 
+# 
+# ggplot(resall, aes(reorder(Description, setSize), enrichmentScore)) +
+#   geom_point(aes(color=pvalue<0.05, size = setSize)) +
+#   coord_flip()
+# 
+# 
+# +
+#   labs(x="Pathway", y="Normalized Enrichment Score",
+#        title="GSEA") + 
+#   theme_minimal()
+```
+
+```{r}
+library(tidyverse)
+
+df = resall %>% 
+  unite(x, c(ID, Description), sep = ": ", remove = FALSE)
+
+```
+
+```{r}
+p1 = ggplot(df, aes(reorder(x, setSize), enrichmentScore)) +
+      geom_point(aes(color=pvalue<0.05, size = setSize)) +
+      coord_flip() +
+      labs(x="GO term", y="Normalized Enrichment Score",
+           title="EBRT vs TRT") +
+      theme(axis.text.x = element_text(size = 15),
+            axis.text.y = element_text(size = 15),
+            axis.title.x = element_text(size = 15),
+            axis.title.y = element_text(size = 15)
+            )
+      
+```
+
+```{r}
+png("EBRT vs TRT.png", res = 300, width = 4000, height = 2000)
+print(p1)
+dev.off()
+```
+
+```{r}
+p2 = ggplot(df, aes(reorder(x, setSize), enrichmentScore)) +
+      geom_point(aes(color=pvalue, size = setSize)) +
+      coord_flip() +
+      labs(x="GO term", y="Normalized Enrichment Score",
+           title="EBRT vs PBS") +
+      
+      ylim(-1, 1) +
+      theme_bw() +
+      theme(axis.text.x = element_text(size = 15),
+            axis.text.y = element_text(size = 15),
+            axis.title.x = element_text(size = 15),
+            axis.title.y = element_text(size = 15),
+            plot.title = element_text(size=22, face = "bold")
+            )
+      
+```
+
+```{r}
+png("EBRT vs PBS.png", res = 300, width = 4000, height = 2000)
+print(p2)
+dev.off()
+```
+```{r}
+ggplot(df) +
+  geom_point(aes(y = reorder(x, setSize), x = enrichmentScore, color = pvalue, 
+             size = setSize)) +
+  theme_bw() +
+  theme(axis.text.x = element_text(size=rel(1.15)),
+        axis.title = element_text(size=rel(1.15))) +
+  xlab("NES") +
+  xlim(-1, 1) +
+  ylab("GO terms") +
+  ggtitle("EBRT vs TRT") +
+  theme(plot.title = element_text(hjust=0.5, 
+  	face = "bold")) +
+  
+  theme(legend.title = element_text(size=rel(1.15),
+	hjust=0.5, 
+	))
+```
+
+```{r}
+png("EBRT vs PBS.png", res = 300)
+print(p3)
+dev.off()
+```
+
+
+
+```{r}
+enrich <- enrichGO(gene = gene_list,  # Replace with your gene column
+
+                     universe = gene_sets$gene,  # All genes in the database
+
+                     OrgDb = org.Mm.eg.db,   # Select appropriate organism database
+
+                     keyType = "SYMBOL",     # If your gene IDs are gene symbols
+
+                     ont = "ALL")  # Specify ontology (Biological Process, Molecular Function, Cellular Component)
+
+head(enrich)
+```
+
+
+```{r}
+keytypes(org.Mm.eg.db)
+```
+
+```{r}
+
+```
+
+
+```{r}
+
+```

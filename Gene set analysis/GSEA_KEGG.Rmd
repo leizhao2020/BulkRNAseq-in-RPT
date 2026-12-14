@@ -1,0 +1,260 @@
+---
+title: "Gene set analysis, biased"
+author: "Lei"
+date: "2025-01-06"
+output: html_document
+---
+
+
+```{r}
+BiocManager::install('clusterProfiler')
+BiocManager::install(c('AnnotationDbi', 'org.Mm.eg.db'))
+BiocManager::install("fgsea")
+```
+
+```{r}
+library(clusterProfiler)
+library(ggplot2)
+```
+
+```{r}
+de_genes = read.csv("data\\TRTvsEBRT.csv", header = TRUE)
+head(de_genes)
+```
+
+
+```{r}
+library("AnnotationDbi")
+library("org.Mm.eg.db")
+organism = org.Mm.eg.db
+```
+
+```{r}
+df = de_genes
+df$ENSEMBL = mapIds(organism,
+                    keys=df$Gene, 
+                    column="ENSEMBL",
+                    keytype="SYMBOL", # convert gene name to ENSEMBL
+                    multiVals="first")
+
+```
+
+
+```{r}
+# Convert gene IDs for gseKEGG function
+# We will lose some genes here because not all IDs will be converted
+ # remove duplicate IDS (here I use "ENSEMBL", but it should be whatever was selected as keyType)
+
+ids = bitr(df$ENSEMBL, fromType = "ENSEMBL", toType = "ENTREZID", OrgDb = organism)
+dedup_ids = ids[!duplicated(ids[c("ENSEMBL")]),]
+
+# Create a new dataframe df2 which has only the genes which were successfully mapped using the bitr function above
+df2 = df[df$ENSEMBL %in% dedup_ids$ENSEMBL,]
+df2 = df2[!duplicated(df2[c("ENSEMBL")]),]
+
+# Create a new column in df2 with the corresponding ENTREZ IDs
+df2$ENTREZID = dedup_ids$ENTREZID
+```
+
+```{r}
+
+# Create a vector of the gene unuiverse
+kegg_gene_list = df2$logFC
+
+# Name vector with ENTREZ ids
+names(kegg_gene_list) = df2$ENTREZID
+
+# omit any NA values 
+kegg_gene_list = na.omit(kegg_gene_list)
+
+# sort the list in decreasing order (required for clusterProfiler)
+kegg_gene_list = sort(kegg_gene_list, decreasing = TRUE)
+kegg_gene_list
+```
+
+```{r}
+kegg_organism = "mmu"
+kk2 <- gseKEGG(geneList     = kegg_gene_list,
+               organism     = "mmu",
+               nPerm        = 10000,
+               minGSSize    = 5,
+               maxGSSize    = 800,
+               pvalueCutoff = 0.05,
+               pAdjustMethod = "none",
+               keyType       = "kegg")
+
+head(kk2)
+```
+
+```{r}
+library(fgsea)
+library(tidyverse)
+```
+
+```{r}
+pathways = gmtPathways("data/m5.all.v2024.1.Mm.entrez.gmt")
+
+# Show the first few pathways, and within those, show only the first few genes. 
+pathways %>% 
+  head() %>% 
+  lapply(head)
+```
+
+
+
+```{r}
+fgseaRes <- fgsea(pathways=pathways, stats = kegg_gene_list, nperm=1000, minSize = 5, maxSize = 500)
+head(fgseaRes[order(pval), ])
+```
+
+
+
+```{r}
+fgseaResTidy <- fgseaRes %>%
+  as_tibble() %>%
+  arrange(desc(NES))
+
+# Show in a nice table:
+fgseaResTidy %>% 
+  dplyr::select(-leadingEdge, -ES, -nMoreExtreme) %>% 
+  arrange(padj) %>% 
+  DT::datatable()
+```
+
+
+```{r}
+topPathwaysUp = fgseaRes[ES > 0][head(order(pval), n=10), pathway]
+topPathwaysDown = fgseaRes[ES < 0][head(order(pval), n=10), pathway]
+topPathways <- c(topPathwaysUp, rev(topPathwaysDown))
+plotGseaTable(pathways[topPathways], kegg_gene_list, fgseaRes, gseaParam=0.5)
+
+p1 = plotGseaTable(pathways[topPathways], kegg_gene_list, fgseaRes, gseaParam=0.5)
+```
+
+```{r}
+png("top.png", res = 300, width = 4000, height = 2000)
+print(p1)
+dev.off()
+```
+```{r}
+collapsedPathways = collapsePathways(fgseaRes, pathways, kegg_gene_list, pval.threshold = 0.05, gseaParam = 0.5)
+mainPathways = fgseaRes[pathway %in% collapsedPathways$mainPathways][
+                         order(-NES), pathway]
+p2 = plotGseaTable(pathways[mainPathways], kegg_gene_list, fgseaRes, 
+              gseaParam = 0.5)
+
+png("collapsed.png", res = 300, width = 4000, height = 2000)
+print(p2)
+dev.off()
+```
+
+
+```{r}
+temp = fgseaRes[order(fgseaRes$pval),]
+resup = head(temp[ES > 0],20)
+resdown = head(temp[ES<0], 20)
+resall = rbind(resup,resdown)
+p3 = ggplot(resall, aes(reorder(pathway, NES), NES)) +
+  geom_col(aes(fill=pval<0.05)) +
+  coord_flip() +
+  labs(x="Pathway", y="Normalized Enrichment Score",
+       title="GSEA") + 
+  theme_minimal()
+
+```
+
+```{r}
+png("barplot.png", res = 300, width = 4000, height = 2000)
+print(p3)
+dev.off()
+```
+
+```{r}
+library(enrichplot)
+```
+
+
+```{r}
+p4 = ggplot(resall, aes(reorder(pathway, NES), NES)) +
+  geom_point(aes(color=pval<0.05, size = size)) +
+  coord_flip() +
+  labs(x="Pathway", y="Normalized Enrichment Score",
+       title="GSEA") + 
+  theme_minimal()
+```
+
+```{r}
+png("cleveland-dot-plots.png", res = 300, width = 4000, height = 2000)
+print(p4)
+dev.off()
+```
+
+
+```{r}
+out = data.frame(fgseaRes)
+out = apply(out,2,as.character)
+write.csv(out, "result_TRTvsEBRT_KEGG_m2.csv")
+```
+
+
+```{r}
+x = read.csv("data\\TRTvsEBRT.csv", header = TRUE)
+y = read.csv("data\\temp.csv", header = FALSE)
+
+polylist = as.list(y)
+
+
+df = x[x$Gene %in% y$V1,]
+
+write.csv(df, "TRT EBRT unique.csv")
+```
+
+
+```{r}
+df = read.csv("data\\TRTvsEBRT_KEGG_m5.csv")
+
+temp = df[order(df$size, decreasing = TRUE),]
+resup = head(temp[(temp$NES > 0),],10)
+resdown = head(temp[(temp$NES < 0),], 10)
+resall = rbind(resup,resdown)
+
+head(resall)
+```
+
+```{r}
+p1 = ggplot(resall, aes(reorder(pathway, size), NES)) +
+      geom_point(aes(color=pval<0.05, size = size)) +
+      coord_flip() +
+      labs(x="GSEA", y="Normalized Enrichment Score",
+           title="TRTvsEBRT") +
+      theme(axis.text.x = element_text(size = 15),
+            axis.text.y = element_text(size = 15),
+            axis.title.x = element_text(size = 15),
+            axis.title.y = element_text(size = 15)
+            )
+      
+```
+
+```{r}
+png("TRTvsEBRT.png", res = 300, width = 4000, height = 2000)
+print(p1)
+dev.off()
+```
+```{r}
+ggplot(resall) +
+  geom_point(aes(y = reorder(pathway, size), x = NES, color = pval, 
+             size = size)) +
+  theme_bw() +
+  theme(axis.text.x = element_text(size=rel(1.15)),
+        axis.title = element_text(size=rel(1.15))) +
+  xlab("NES") +
+  xlim(-3, 3) +
+  ylab("GSEA") +
+  ggtitle("TRT vs EBRT") +
+  theme(plot.title = element_text(hjust=0.5, 
+  	face = "bold")) +
+  
+  theme(legend.title = element_text(size=rel(1.15),
+	hjust=0.5, 
+	))
+```

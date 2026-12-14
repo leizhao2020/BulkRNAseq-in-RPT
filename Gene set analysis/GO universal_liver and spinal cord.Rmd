@@ -1,0 +1,165 @@
+---
+title: "Gene set analysis, GO universal"
+author: "Lei"
+date: "2025-01-06"
+output: html_document
+---
+
+
+```{r}
+BiocManager::install('clusterProfiler')
+BiocManager::install(c('AnnotationDbi', 'org.Mm.eg.db'))
+BiocManager::install('ggrepel')
+
+```
+
+```{r}
+library(clusterProfiler)
+library(ggplot2)
+library(ggrepel)
+```
+
+
+
+
+```{r}
+de_genes = read.csv("data\\TRTvsPBS.csv", header = TRUE)
+
+# gene_sets = read.gmt("GOBP_NEUROGENESIS.v2024.1.Mm.gmt")
+
+de_genes$diffexpressed = "NO"
+de_genes$diffexpressed[de_genes$logFC > 2 & de_genes$PValue < 0.05] = "UP"
+de_genes$diffexpressed[de_genes$logFC < -2 & de_genes$PValue < 0.05] = "DOWN"
+
+head(de_genes)
+
+```
+
+```{r}
+# Create a new column "delabel" to de, that will contain the name of the top 30 differentially expressed genes (NA in case they are not)
+de_genes$delabel = ifelse(de_genes$Gene %in% head(de_genes[order(de_genes$PValue), "Gene"], 30), de_genes$Gene, NA)
+head(de_genes)
+```
+
+
+```{r}
+ggplot(data = de_genes, aes(x = logFC, y = -log10(PValue), col = diffexpressed, label = delabel)) +
+  geom_vline(xintercept = c(-2, 2), col = "gray", linetype = 'dashed') +
+  geom_hline(yintercept = -log10(0.05), col = "gray", linetype = 'dashed') + 
+  geom_point(size = 2) + 
+  scale_color_manual(values = c("#0CB702", "grey", "red"), # to set the colours of our variable  
+                     labels = c("Downregulated", "Not significant", "Upregulated")) + # to set the labels in case we want to overwrite the categories from the dataframe (UP, DOWN, NO)
+  coord_cartesian(ylim = c(0, 150), xlim = c(-15, 15)) + # since some genes can have minuslog10padj of inf, we set these limits
+  labs(color = 'Expression', #legend_title, 
+       x = expression("log"[2]*"FC"), y = expression("-log"[10]*"p-value")) + 
+  scale_x_continuous(breaks = seq(-15, 15, 5)) + # to customise the breaks in the x axis
+  ggtitle('Volcano plot') + # Plot title 
+  geom_text_repel(max.overlaps = Inf) # To show all labels 
+ 
+
+# c("#00AFBB", "grey", "#bb0c00")
+```
+
+
+
+```{r}
+library("AnnotationDbi")
+library("org.Mm.eg.db")
+library(tidyverse)
+
+```
+
+```{r}
+gene_list = de_genes$logFC
+names(gene_list) = de_genes$Gene
+gene_list = na.omit(gene_list)
+gene_list = sort(gene_list, decreasing = TRUE)
+```
+
+
+
+```{r}
+gse <- gseGO(geneList= gene_list, 
+             ont ="ALL", 
+             keyType = "SYMBOL", 
+             nPerm = 10000, 
+             minGSSize = 5, 
+             maxGSSize = 800, 
+             pvalueCutoff = 0.05, 
+             verbose = TRUE, 
+             OrgDb = org.Mm.eg.db, 
+             pAdjustMethod = "none")
+
+head(gse, 60)
+```
+```{r}
+#knitr::opts_chunk$set(fig.width=20, fig.height=10) 
+```
+
+```{r}
+out = data.frame(gse)
+out = apply(out,2,as.character)
+write.csv(out, "result_TRTvsPBS_liver.csv")
+```
+
+
+
+```{r}
+temp = data.frame(gse)
+temp1 = temp[order(temp$pvalue, decreasing = FALSE),]
+head(temp1)
+```
+
+```{r}
+resup = head(temp1[(temp1$enrichmentScore > 0),],10)
+resdown = head(temp1[(temp1$enrichmentScore<0),], 10)
+resall = rbind(resup,resdown)
+resall
+
+```
+
+
+
+```{r}
+df = resall %>% 
+  unite(x, c(ID, Description), sep = ": ", remove = FALSE)
+head(df)
+```
+
+```{r}
+p1 = ggplot(df) +
+  geom_point(aes(y = reorder(x, setSize), x = enrichmentScore, color = pvalue, 
+             size = setSize)) +
+  theme_bw() +
+  theme(axis.text.x = element_text(size=rel(1.15)),
+        axis.title = element_text(size=rel(1.15))) +
+  xlab("NES") +
+  xlim(-1, 1) +
+  ylab("GO terms") +
+  ggtitle("TRT vs PBS") +
+  theme(plot.title = element_text(hjust=0.5, 
+  	face = "bold")) +
+  
+  theme(legend.title = element_text(size=rel(1.15),
+	hjust=0.5, 
+	))
+```
+
+
+```{r}
+png("TRT vs PBS.png", res = 300, width = 4000, height = 2000)
+print(p1)
+dev.off()
+```
+
+
+```{r}
+dotplot(gse, x = "setSize", showCategory = 10, font.size = 10, label_format = 500) + facet_grid(ONTOLOGY ~.)
+```
+
+
+```{r}
+dotplot(gse, showCategory=10, split=".sign", font.size = 8, label_format = 80,) + facet_grid(.~.sign)
+```
+
+
