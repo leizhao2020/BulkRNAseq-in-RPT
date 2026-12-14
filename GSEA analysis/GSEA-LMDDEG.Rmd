@@ -1,0 +1,285 @@
+---
+title: "GSEA"
+author: "Lei"
+date: "2024-06-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+## install packages
+
+```{r}
+BiocManager::install(c('pathview', 'gage', 'gageData'))
+BiocManager::install('Select')
+install.packages("readr")
+install.packages(c('ggplot2','gplots'))
+install.packages("dplyr")
+install.packages('kableExtra')
+BiocManager::install(c('AnnotationDbi', 'org.Hs.eg.db'))
+BiocManager::install('GO.db')
+install.packages('tidyverse')
+install.packages('DT')
+```
+
+```{r}
+library(pathview)
+library(gage)
+library(gageData)
+library(dplyr)
+library(readr)
+library(Select)
+library(ggplot2)
+library(gplots)
+
+library(kableExtra)
+library(ggrepel)
+
+library(tidyverse)
+library(DT)
+```
+
+```{r}
+myData = read.csv("data\\LMDDEG.csv", header = TRUE)
+head(myData)
+columns = c('ENSEMBL', 'baseMean', 'foldchange', 'lfcSE', 'stat', 'pvalue', 'padj', 'genename')
+colnames(myData) = columns
+myData
+```
+
+
+```{r}
+library("AnnotationDbi")
+library("org.Hs.eg.db")
+columns(org.Hs.eg.db)
+```
+
+```{r}
+row.names(myData) = myData$ENSEMBL
+```
+
+```{r}
+myData$ensembl <- gsub("\\..*","", row.names(myData))
+myData$entrez <- mapIds(org.Hs.eg.db,
+                     keys= myData$ensembl,
+                     column="ENTREZID",
+                     keytype="ENSEMBL", #Out ID is ENSMBL
+                     multiVals="first")
+
+myData
+```
+
+```{r}
+foldchanges = myData$foldchange
+names(foldchanges) = myData$entrez
+head(foldchanges)
+
+```
+```{r}
+BiocManager::install("fgsea")
+library(fgsea)
+```
+
+```{r}
+pathways.hallmark <- gmtPathways("data\\h.all.v2023.2.Hs.entrez.gmt")
+pathways.hallmark %>% 
+  head() %>% 
+  lapply(head)
+```
+
+```{r}
+fgseaRes <- fgsea(pathways=pathways.hallmark, stats=foldchanges, nperm=1000)
+```
+
+
+```{r}
+fgseaResTidy <- fgseaRes %>%
+  as_tibble() %>%
+  arrange(desc(NES))
+
+# Show in a nice table:
+fgseaResTidy %>% 
+  dplyr::select(-leadingEdge, -ES, -nMoreExtreme) %>% 
+  arrange(padj) %>% 
+  DT::datatable()
+```
+
+```{r}
+ggplot(fgseaResTidy, aes(reorder(pathway, NES), NES)) +
+  geom_col(aes(fill=padj<0.05)) +
+  coord_flip() +
+  labs(x="Pathway", y="Normalized Enrichment Score",
+       title="Hallmark pathways NES from GSEA") + 
+  theme_minimal()
+```
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+
+
+```{r}
+library("AnnotationDbi")
+library("org.Hs.eg.db")
+data("kegg.sets.hs")
+data("sigmet.idx.hs")
+kg.hsa=kegg.gsets()
+kg.hsa
+# kegg.met=kg.hsa$kg.sets[kg.hsa$met.idx]
+```
+
+```{r}
+kg.hsa %>% 
+  head() %>% 
+  lapply(head)
+```
+
+```{r}
+tab <- getGeneKEGGLinks(species="hsa")
+tab$Symbol <- mapIds(org.Hs.eg.db, tab$GeneID,
+                       column="SYMBOL", keytype="ENTREZID")
+head(tab)
+head(getKEGGPathwayNames(species="hsa"))
+```
+
+```{r}
+hsa_path_eg  <- keggLink("pathway", "hsa") %>% 
+    tibble(pathway = ., eg = sub("hsa:", "", names(.)))
+hsa_kegg_anno <- hsa_path_eg %>%
+    mutate(
+        symbol = mapIds(org.Hs.eg.db, eg, "SYMBOL", "ENTREZID"),
+        ensembl = mapIds(org.Hs.eg.db, eg, "ENSEMBL", "ENTREZID")
+    )
+hsa_kegg_anno
+```
+
+
+```{r}
+hsa_pathways <- keggList("pathway", "hsa") %>% 
+    tibble(pathway = names(.), description = .)
+hsa_pathways
+```
+
+```{r}
+hsa_kegg_genelist = left_join(hsa_kegg_anno, hsa_pathways)
+```
+
+```{r}
+pathway_genelist = hsa_kegg_genelist[hsa_kegg_genelist$pathway == 'path:hsa01200',]
+```
+
+
+
+
+```{r}
+duplicated(temp$entrez)
+```
+
+```{r}
+list1 = na.omit(list)
+list2 = unique(list1)
+list2 = list1[!duplicated(list1), ]
+gene_list = list2$logFC
+names(gene_list) = list2$entrez
+gene_list
+
+```
+
+```{r}
+fgsearesmet = fgsea(pathways = kegg.met, stats = gene_list, minSize = 15, maxSize = 500)
+fgsearesmet
+```
+
+```{r}
+topPathwaysUp = fgsearesmet[ES > 0][head(order(pval), n=10), pathway]
+topPathwaysDown = fgsearesmet[ES < 0][head(order(pval), n=10), pathway]
+topPathways <- c(topPathwaysUp, rev(topPathwaysDown))
+p1 = plotGseaTable(kegg.met[topPathways], gene_list, fgsearesmet, gseaParam=0.5)
+```
+
+```{r}
+png("top.png", res = 300, width = 4000, height = 2000)
+print(p1)
+dev.off()
+```
+
+```{r}
+collapsedPathways = collapsePathways(fgsearesmet, kegg.met, gene_list, pval.threshold = 0.05, gseaParam = 0.5)
+mainPathways = fgsearesmet[pathway %in% collapsedPathways$mainPathways][
+                         order(-NES), pathway]
+p2 = plotGseaTable(kegg.met[mainPathways], gene_list, fgsearesmet, 
+              gseaParam = 0.5)
+```
+```{r}
+png("collapsed.png", res = 300, width = 4000, height = 2000)
+print(p2)
+dev.off()
+```
+
+
+```{r}
+temp = fgsearesmet[order(fgsearesmet$pval),]
+resup = head(temp[ES > 0],20)
+resdown = head(temp[ES<0], 20)
+resall = rbind(resup,resdown)
+p3 = ggplot(resall, aes(reorder(pathway, NES), NES)) +
+  geom_col(aes(fill=padj<0.05)) +
+  coord_flip() +
+  labs(x="Pathway", y="Normalized Enrichment Score",
+       title="Metabolic pathways, GSEA") + 
+  theme_minimal()
+
+```
+
+```{r}
+png("barplot.png", res = 300, width = 4000, height = 2000)
+print(p3)
+dev.off()
+```
+
+```{r}
+BiocManager::install("enrichplot")
+library(enrichplot)
+```
+
+
+```{r}
+p4 = ggplot(resall, aes(reorder(pathway, NES), NES)) +
+  geom_point(aes(color=pval<0.05, size = size)) +
+  coord_flip() +
+  labs(x="Pathway", y="Normalized Enrichment Score",
+       title="Metabolic pathways, GSEA") + 
+  theme_minimal()
+```
+
+```{r}
+png("cleveland-dot-plots.png", res = 300, width = 4000, height = 2000)
+print(p4)
+dev.off()
+```
+
+```{r}
+out = data.frame(fgsearesmet)
+out = apply(out,2,as.character)
+write.csv(out, "GBMBloodCD28PlusvsMinus.csv")
+```
+
+
+```{r}
+collapsedPathways$mainPathways
+```
+
+
+```{r}
+
+```
+
+
+```{r}
+
+```

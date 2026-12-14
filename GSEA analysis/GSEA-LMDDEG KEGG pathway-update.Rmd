@@ -1,0 +1,138 @@
+---
+title: "GSEA-LMDDEG, KEGG pathway"
+author: "Lei Zhao"
+date: "2024-06-13"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+BiocManager::install('limma')
+```
+
+```{r}
+library(limma)
+library("AnnotationDbi")
+library("org.Hs.eg.db")
+library(KEGGREST)
+library("AnnotationDbi")
+library(pathview)
+library(gage)
+library(gageData)
+library(dplyr)
+library(readr)
+library(Select)
+library(ggplot2)
+library(gplots)
+library(kableExtra)
+library(ggrepel)
+library(GO.db)
+# library(GOstats)
+```
+
+```{r}
+
+tab <- getGeneKEGGLinks(species="hsa")
+tab$Symbol <- mapIds(org.Hs.eg.db, tab$GeneID,
+                       column="SYMBOL", keytype="ENTREZID")
+head(tab)
+head(getKEGGPathwayNames(species="hsa"))
+getKEGGPathwayNames(species="hsa")
+```
+
+```{r}
+hsa_path_eg  <- keggLink("pathway", "hsa") %>% 
+    tibble(pathway = ., eg = sub("hsa:", "", names(.)))
+hsa_kegg_anno <- hsa_path_eg %>%
+    mutate(
+        symbol = mapIds(org.Hs.eg.db, eg, "SYMBOL", "ENTREZID"),
+        ensembl = mapIds(org.Hs.eg.db, eg, "ENSEMBL", "ENTREZID")
+    )
+hsa_kegg_anno
+```
+
+
+```{r}
+hsa_pathways <- keggList("pathway", "hsa") %>% 
+    tibble(pathway = names(.), description = .)
+hsa_pathways
+```
+
+```{r}
+hsa_kegg_genelist = left_join(hsa_kegg_anno, hsa_pathways)
+hsa_kegg_genelist
+```
+
+```{r}
+pathway_genelist = hsa_kegg_genelist[hsa_kegg_genelist$pathway == 'path:hsa01200',]
+```
+
+```{r}
+myData = read.csv("data\\Expression logCPM.csv", header = TRUE, row.names=NULL)
+# columns = c('GeneName', 'ENSEMBL', 'foldchange', 'logFC', 'logCPM', 'pvalue', 'FDR')
+# colnames(myData) = columns
+names(myData)[names(myData) == 'ID'] <- 'ensembl'
+
+df = myData[!duplicated(myData$ensembl), ]
+```
+
+```{r}
+# row.names(df) = df$ENSEMBL
+# df$ensembl <- gsub("\\..*","", row.names(df))
+# df$entrez <- mapIds(org.Hs.eg.db,
+#                      keys= df$ENSEMBL,
+#                      column="ENTREZID",
+#                      keytype="ENSEMBL", #Out ID is ENSMBL
+#                      multiVals="first")
+```
+
+```{r}
+joined <- dplyr::inner_join(pathway_genelist, myData, by = "ensembl")
+joined
+```
+
+```{r}
+# result = joined[c("GeneName","ENSEMBL","foldchange","logFC","pvalue","FDR")]
+# 
+# # result = joined[order(joined$logFC),]
+# row.names(result) = result$ENSEMBL
+# result
+```
+
+```{r}
+```
+
+```{r}
+out = data.frame(joined)
+out = apply(out,2,as.character)
+write.csv(out, "result.csv")
+```
+
+```{r}
+df = read.csv("heatmapdata.csv", header = TRUE)
+# row.names(df) = df$GeneName
+# df = df[, -1]
+df
+```
+```{r}
+rownames(df) <- df$GeneName
+geneExp_matrix <- as.matrix(df[2:4])
+head(geneExp_matrix)
+```
+```{r}
+heatmap.2(geneExp_matrix)
+
+```
+
+```{r}
+```
+
+```{r}
+```
+
+```{r}
+hist(result$logFC)
+```
